@@ -5,9 +5,11 @@ src-tauri/target/
 node_modules/
 
 # Generated Android build outputs & Gradle caches
-src-tauri/gen/android/app/build/
-src-tauri/gen/android/.gradle/
+src-tauri/gen-android/app/build/
+src-tauri/gen-android/.gradle/
 .gradle/
+# Android generated project (regenerated each CI run)
+src-tauri/gen-android/
 
 # Tauri generated schemas
 src-tauri/gen/schemas/

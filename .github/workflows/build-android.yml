@@ -46,7 +46,7 @@ jobs:
         with:
           packages: "platform-tools"
 
-      - name: Install Android NDK, build-tools, and platforms
+      - name: Setup Android NDK, build-tools, and platforms
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "ndk;${{ env.NDK_VERSION }}" "build-tools;35.0.0" "platforms;android-35" "platforms;android-36"
@@ -67,11 +67,32 @@ jobs:
             npm install -g @tauri-apps/cli@^2
           fi
 
-      - name: Initialize Android project (if needed)
+      - name: Regenerate Android project fresh
         working-directory: .
         run: |
-          if [ ! -d src-tauri/gen/android ]; then
-            npx --yes tauri android init
+          rm -rf src-tauri/gen-android
+          npx --yes tauri android init --ci
+
+      - name: Patch rootDirRel in build.gradle.kts
+        working-directory: .
+        run: |
+          gradlePath="src-tauri/gen-android/app/build.gradle.kts"
+          if [ -f "$gradlePath" ]; then
+            # Patch rootDirRel to point to project root (3 levels up from src-tauri/gen-android/app/)
+            # Format: rootDirRel = "../../.."
+            sed -i 's|rootDirRel = "..|rootDirRel = "../../.."|' "$gradlePath"
+            # Verify debug build type is present
+            if ! grep -q 'getByName("debug")' "$gradlePath"; then
+              echo "::error ::Missing getByName(\"debug\") in build.gradle.kts"
+              exit 1
+            fi
+            echo "=== Patched build.gradle.kts ==="
+            grep 'rootDirRel' "$gradlePath"
+            echo "=== Debug build type check ==="
+            grep -n 'getByName("debug")' "$gradlePath"
+          else
+            echo "::error ::build.gradle.kts not found at $gradlePath"
+            exit 1
           fi
 
       - name: Build Android APK (aarch64)
@@ -82,23 +103,12 @@ jobs:
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
-            cat > src-tauri/gen/android/keystore.properties <<EOF
+            cat > src-tauri/gen-android/keystore.properties <<EOF
           password=$ANDROID_KEY_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
           storeFile=$RUNNER_TEMP/release-keystore.jks
           EOF
-            node -e '
-              const fs = require("fs");
-              const gradlePath = "src-tauri/gen/android/app/build.gradle.kts";
-              let gradle = fs.readFileSync(gradlePath, "utf8");
-              if (!gradle.includes("keystore.properties")) {
-                gradle = "import java.io.FileInputStream\nimport java.util.Properties\n\n" + gradle;
-                const signingBlock = `    signingConfigs {\n        create("release") {\n            val propsFile = rootProject.file("keystore.properties")\n            if (propsFile.exists()) {\n                val props = Properties()\n                props.load(FileInputStream(propsFile))\n                storeFile = file(props.getProperty("storeFile"))\n                storePassword = props.getProperty("password")\n                keyAlias = props.getProperty("keyAlias")\n                keyPassword = props.getProperty("password")\n            }\n        }\n    }\n    buildTypes {\n        getByName("release") {\n            signingConfig = signingConfigs.getByName("release")\n`;
-                gradle = gradle.replace(/    buildTypes \{\s*\n\s*getByName\("release"\) \{/, signingBlock);
-                fs.writeFileSync(gradlePath, gradle);
-              }
-            '
-            npx --yes tauri android build --apk --target aarch64
+            npx --yes tauri android build --apk --target aarch64 --release
           else
             npx --yes tauri android build --apk --debug --target aarch64
           fi
@@ -106,7 +116,7 @@ jobs:
       - name: Collect APK artifacts
         run: |
           mkdir -p release-apks
-          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -exec cp -v {} release-apks/ \;
+          find src-tauri/gen-android/app/build/outputs/apk -type f -name "*.apk" -exec cp -v {} release-apks/ \;
           ls -lh release-apks/
 
       - name: Upload APK artifact

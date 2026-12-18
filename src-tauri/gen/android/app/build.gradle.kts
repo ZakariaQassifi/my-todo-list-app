@@ -37,8 +37,6 @@ dependencies {
     implementation("com.google.android.material:material:1.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.0")
     implementation("androidx.activity:activity-ktx:1.7.0")
-    implementation("com.jakewharton.butterknife:butterknife:10.2.3")
-    annotationProcessor("com.jakewharton.butterknife:butterknife-compiler:10.2.3")
 }
 
 tasks.named("compileKotlin") {

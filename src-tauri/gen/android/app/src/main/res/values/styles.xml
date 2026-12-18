@@ -1,0 +1,4 @@
+<resources>
+    <style name="Theme.MyTodoList" parent="Theme.Material.DayNoActionBar">
+    </style>
+</resources>

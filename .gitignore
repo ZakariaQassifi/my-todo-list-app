@@ -1,0 +1,22 @@
+# Rust build artifacts
+src-tauri/target/
+
+# Node dependencies
+node_modules/
+
+# Generated Android build outputs & Gradle caches
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/.gradle/
+.gradle/
+
+# Tauri generated schemas
+src-tauri/gen/schemas/
+
+# Android keystores & signing secrets
+*.jks
+*.keystore
+keystore.properties
+
+# OS & editor files
+.DS_Store
+Thumbs.db

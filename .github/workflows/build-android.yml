@@ -1,0 +1,121 @@
+name: Build Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK (ARM64)
+    runs-on: ubuntu-latest
+
+    env:
+      NDK_VERSION: "27.2.12479018"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Rust stable with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: |
+            aarch64-linux-android
+            armv7-linux-androideabi
+            i686-linux-android
+            x86_64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android NDK, build-tools, and platforms
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;${{ env.NDK_VERSION }}" "build-tools;35.0.0" "platforms;android-35" "platforms;android-36"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/${{ env.NDK_VERSION }}" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Tauri CLI
+        run: |
+          if [ -f package.json ]; then
+            npm ci || npm install
+          fi
+          if ! npx --no-install tauri --version >/dev/null 2>&1; then
+            npm install -g @tauri-apps/cli@^2
+          fi
+
+      - name: Initialize Android project (if needed)
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            npx --yes tauri android init
+          fi
+
+      - name: Build Android APK (aarch64)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
+            cat > src-tauri/gen/android/keystore.properties <<EOF
+          password=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=$RUNNER_TEMP/release-keystore.jks
+          EOF
+            node -e '
+              const fs = require("fs");
+              const gradlePath = "src-tauri/gen/android/app/build.gradle.kts";
+              let gradle = fs.readFileSync(gradlePath, "utf8");
+              if (!gradle.includes("keystore.properties")) {
+                gradle = "import java.io.FileInputStream\nimport java.util.Properties\n\n" + gradle;
+                const signingBlock = `    signingConfigs {\n        create("release") {\n            val propsFile = rootProject.file("keystore.properties")\n            if (propsFile.exists()) {\n                val props = Properties()\n                props.load(FileInputStream(propsFile))\n                storeFile = file(props.getProperty("storeFile"))\n                storePassword = props.getProperty("password")\n                keyAlias = props.getProperty("keyAlias")\n                keyPassword = props.getProperty("password")\n            }\n        }\n    }\n    buildTypes {\n        getByName("release") {\n            signingConfig = signingConfigs.getByName("release")\n`;
+                gradle = gradle.replace(/    buildTypes \{\s*\n\s*getByName\("release"\) \{/, signingBlock);
+                fs.writeFileSync(gradlePath, gradle);
+              }
+            '
+            npx --yes tauri android build --apk --target aarch64
+          else
+            npx --yes tauri android build --apk --debug --target aarch64
+          fi
+
+      - name: Collect APK artifacts
+        run: |
+          mkdir -p release-apks
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -exec cp -v {} release-apks/ \;
+          ls -lh release-apks/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: my-todo-list-android-apk
+          path: release-apks/*.apk
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-apks/*.apk
+          generate_release_notes: true

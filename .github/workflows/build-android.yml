@@ -58,6 +58,7 @@ jobs:
           node-version: "22"
 
       - name: Install Tauri CLI
+        working-directory: .
         run: |
           if [ -f package.json ]; then
             npm ci || npm install
@@ -67,6 +68,7 @@ jobs:
           fi
 
       - name: Initialize Android project (if needed)
+        working-directory: .
         run: |
           if [ ! -d src-tauri/gen/android ]; then
             npx --yes tauri android init
